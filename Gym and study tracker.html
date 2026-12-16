@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gym and study tracker</title>
+<meta name="claude:search" content="A minimal gym and study tracker with two modes. Log sets, weight and reps, or run a focus timer by subject, and see a seven-day chart and streak. Gym mode is dark with yellow accents; study mode is soft blue.">
+<style>
+/* Study is the default look. Gym overrides the same variables. */
+:root{--bg:#edf1f8;--card:#fff;--ink:#202b52;--soft:#5d6785;--accent:#4357c9;--on:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#141a30;--card:#1f2744;--ink:#e8ecfa;--soft:#a3acca;--accent:#9aaaff;--on:#141a30;color-scheme:dark}}
+:root.gym{--bg:#1d2027;--card:#2a2e38;--ink:#f5f5f2;--soft:#a9aeb9;--accent:#ffc531;--on:#1d2027;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif;transition:background .3s}
+main{max-width:430px;margin:auto;padding:20px 16px 40px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{margin:0;font-size:34px}
+h2{font-size:17px;margin:24px 0 8px}
+p{color:var(--soft);margin:6px 0}
+button,input{font:inherit;color:inherit;border:0;border-radius:12px;padding:12px;min-width:0}
+button{background:var(--card);font-weight:600;cursor:pointer}
+.primary,button.on{background:var(--accent);color:var(--on)}
+input{background:var(--card);width:100%}
+.gym h1{text-transform:uppercase;font-weight:900}
+.row{display:flex;gap:8px;margin:8px 0}
+.row>*{flex:1}
+.switch{display:flex;background:var(--card);border-radius:14px;padding:4px}
+.switch button{padding:8px 14px}
+#time{font-size:76px;font-weight:200;text-align:center;font-variant-numeric:tabular-nums;margin:12px 0}
+#week{display:flex;gap:8px;height:110px;align-items:flex-end}
+.day{flex:1;text-align:center;font-size:12px;color:var(--soft)}
+.bar{background:var(--accent);border-radius:6px;min-height:3px;margin-bottom:4px}
+li{display:flex;justify-content:space-between;align-items:center;background:var(--card);border-radius:12px;padding:4px 4px 4px 14px;margin-bottom:6px}
+ul{list-style:none;padding:0;margin:0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title"></h1>
+    <div class="switch"><button id="sBtn">Study</button><button id="gBtn">Gym</button></div>
+  </header>
+  <p id="streak"></p>
+
+  <section id="gym">
+    <h2>Log a set</h2>
+    <input id="ex" placeholder="Exercise, like Bench press" list="exList"><datalist id="exList"></datalist>
+    <p id="last"></p>
+    <div class="row">
+      <input id="kg" type="number" inputmode="decimal" min="0" placeholder="Weight (kg)">
+      <input id="reps" type="number" inputmode="numeric" min="1" placeholder="Reps">
+    </div>
+    <div class="row"><button class="primary" id="add">Add set</button></div>
+  </section>
+
+  <section id="study">
+    <div id="time">25:00</div>
+    <input id="sub" placeholder="Subject, like Maths">
+    <div class="row" id="lengths"><button data-m="25">25 min</button><button data-m="50">50 min</button></div>
+    <div class="row"><button class="primary" id="go">Start</button><button id="stop">Finish and save</button></div>
+  </section>
+
+  <h2 id="weekTitle"></h2>
+  <div id="week"></div>
+  <h2>Today</h2>
+  <ul id="list"></ul>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+
+// All data lives in one object, saved in this browser
+let data = {mode:'study', sets:[], study:[], timer:null};
+try { data = {...data, ...JSON.parse(localStorage.getItem('tracker'))}; } catch (e) {}
+const save = () => { try { localStorage.setItem('tracker', JSON.stringify(data)); } catch (e) {} };
+
+let length = data.timer ? data.timer.len : 25;
+const day = t => new Date(t).toDateString();
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+const entries = () => data.mode === 'gym' ? data.sets : data.study;
+
+function render() {
+  const gym = data.mode === 'gym';
+  document.documentElement.classList.toggle('gym', gym);
+  $('title').textContent = gym ? 'Lift' : 'Focus';
+  $('gym').hidden = !gym;
+  $('study').hidden = gym;
+  $('gBtn').className = gym ? 'on' : '';
+  $('sBtn').className = gym ? '' : 'on';
+
+  // Streak: days in a row with at least one entry (today may still be empty)
+  const done = new Set(entries().map(e => day(e.t)));
+  let n = 0, i = done.has(day(daysAgo(0))) ? 0 : 1;
+  while (done.has(day(daysAgo(i++)))) n++;
+  $('streak').textContent = n ? n + '-day streak' : 'Log something to start a streak';
+
+  // Last seven days
+  const totals = [6,5,4,3,2,1,0].map(a => {
+    const d = daysAgo(a);
+    const list = entries().filter(e => day(e.t) === d.toDateString());
+    return {d, v: gym ? list.length : list.reduce((s, e) => s + e.min, 0)};
+  });
+  const max = Math.max(1, ...totals.map(x => x.v));
+  $('weekTitle').textContent = gym ? 'Sets this week' : 'Minutes this week';
+  $('week').innerHTML = totals.map(x =>
+    `<div class="day">${x.v || ''}<div class="bar" style="height:${x.v / max * 70}px"></div>${'SMTWTFS'[x.d.getDay()]}</div>`).join('');
+
+  // Today's entries, newest first
+  const today = entries().filter(e => day(e.t) === day(Date.now())).reverse();
+  $('list').replaceChildren(...today.map(e => {
+    const li = document.createElement('li');
+    const del = document.createElement('button');
+    li.textContent = gym ? `${e.ex}: ${e.w} kg × ${e.r}` : `${e.sub}: ${e.min} min`;
+    del.textContent = '✕';
+    del.ariaLabel = 'Delete';
+    del.onclick = () => { entries().splice(entries().indexOf(e), 1); save(); render(); };
+    li.append(del);
+    return li;
+  }));
+  if (!today.length) $('list').textContent = 'Nothing yet.';
+
+  $('exList').replaceChildren(...[...new Set(data.sets.map(s => s.ex))].map(x => new Option(x)));
+  showLast();
+}
+
+// Show what you lifted last time
+function showLast() {
+  const name = $('ex').value.trim().toLowerCase();
+  const s = data.sets.filter(x => x.ex.toLowerCase() === name).pop();
+  $('last').textContent = s ? `Last time: ${s.w} kg × ${s.r}` : '';
+}
+$('ex').oninput = showLast;
+
+$('add').onclick = () => {
+  const ex = $('ex').value.trim(), w = +$('kg').value, r = +$('reps').value;
+  if (!ex || r < 1 || w < 0) { $('last').textContent = 'Enter an exercise and reps.'; return; }
+  data.sets.push({t: Date.now(), ex, w, r});
+  save(); render();
+};
+
+// Timer: store the end time, so it stays right even if the phone sleeps
+const left = () => !data.timer ? length * 60000 :
+  data.timer.end ? Math.max(0, data.timer.end - Date.now()) : data.timer.left;
+
+function finish() {
+  const t = data.timer;
+  if (!t) return;
+  const min = Math.round((t.len * 60000 - left()) / 60000);
+  if (min > 0) data.study.push({t: Math.min(t.end || Date.now(), Date.now()), sub: t.sub, min});
+  data.timer = null;
+  save(); render(); tick();
+}
+
+function tick() {
+  if (data.timer && left() === 0) return finish();
+  const s = Math.ceil(left() / 1000);
+  $('time').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  $('go').textContent = !data.timer ? 'Start' : data.timer.end ? 'Pause' : 'Resume';
+  [...$('lengths').children].forEach(b => b.className = +b.dataset.m === length ? 'on' : '');
+}
+
+$('go').onclick = () => {
+  const t = data.timer;
+  if (!t) data.timer = {len: length, end: Date.now() + length * 60000, sub: $('sub').value.trim() || 'Study'};
+  else if (t.end) { t.left = left(); t.end = null; }
+  else t.end = Date.now() + t.left;
+  save(); tick();
+};
+$('stop').onclick = finish;
+$('lengths').onclick = e => { if (!data.timer && e.target.dataset.m) { length = +e.target.dataset.m; tick(); } };
+
+$('gBtn').onclick = () => { data.mode = 'gym'; save(); render(); };
+$('sBtn').onclick = () => { data.mode = 'study'; save(); render(); };
+
+render(); tick();
+setInterval(tick, 500);
+</script>
+</body>
+</html>
